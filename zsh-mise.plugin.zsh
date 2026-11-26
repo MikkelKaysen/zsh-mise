@@ -73,18 +73,31 @@ _zsh_mise_wsl_restore_path() {
     zcompile -UR $activatefile
   fi
 
-  # Define compdef as a no-op before sourcing the activate script.  mise's
-  # hook-env output calls compinit when compdef is not yet defined:
-  #   if ! (( $+functions[compdef] )); then autoload -Uz compinit; compinit -i; fi
-  # In zimfw, the completion module (which calls compinit) loads after this
-  # module.  The no-op compdef prevents a premature compinit call.
+  # Guard the activate script against a premature compinit call.  Current
+  # mise hook-env output runs compinit only when BOTH conditions hold:
+  #   if ! (( $+functions[compdef] )) || ! (( ${+_comps} )); then
+  #     autoload -Uz compinit; compinit -i
+  #   fi
+  # In zimfw, the completion module (which calls compinit itself) loads after
+  # this module, so compinit must not run here.  Two parts:
+  #   - a no-op `compdef` stub satisfies the first condition;
+  #   - a temporary global associative `_comps` satisfies the second.
+  # An existing `_comps` is preserved.  The temporary one is removed again
+  # below, so the completion module still sees a clean state.
+  local _zsh_mise_made_comps=0
   compdef() { :; }
+  if (( ! ${+_comps} )); then
+    typeset -gA _comps
+    _zsh_mise_made_comps=1
+  fi
   if (( is_wsl )); then
     [[ -n $activate_script ]] && eval "$activate_script"
   else
     source $activatefile
   fi
   unset -f compdef
+  (( _zsh_mise_made_comps )) && unset _comps
+  unset _zsh_mise_made_comps
 
   # Schedule a one-shot precmd hook to re-run hook-env once the completion
   # module has made the real compdef available.  This registers tool
